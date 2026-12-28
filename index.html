@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Список продуктів</title>
+<style>
+:root{--bg:#fff;--fg:#1f2328;--mute:#8b9097;--line:#e6e7e9;--head:#f3f3f3;--accent:#1a7f5a}
+@media(prefers-color-scheme:dark){:root{--bg:#16181b;--fg:#e8e9ea;--mute:#8b9097;--line:#2c2f34;--head:#212428;--accent:#3fbf8c}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:860px;margin:0 auto;padding:16px 12px 120px}
+h1{font-size:22px;margin:4px 0}
+#status{color:var(--mute);font-size:13px;min-height:18px}
+#bar{height:6px;background:var(--head);border-radius:3px;overflow:hidden;margin:8px 0 12px}
+#bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .3s}
+#filters{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+input,select{min-width:0}
+button,input,select{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 11px}
+button{cursor:pointer}
+button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+table{width:100%;border-collapse:collapse}
+th{background:var(--head);text-align:left;font-size:13px;position:sticky;top:0}
+th,td{padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
+td:first-child,th:first-child{width:44px;text-align:center}
+input[type=checkbox]{width:22px;height:22px;accent-color:var(--accent);cursor:pointer}
+tr.done td{color:var(--mute);text-decoration:line-through}
+.pill{display:inline-block;padding:1px 9px;border-radius:99px;font-size:13px;color:#1f2328;white-space:nowrap}
+.edit{border:0;padding:0 4px;color:var(--mute);background:none}
+form{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) minmax(0,2fr) auto;gap:6px;margin-top:14px}
+@media(max-width:600px){
+ thead{display:none}
+ table,tbody{display:block}
+ tr{display:grid;grid-template-columns:44px 1fr auto;border-bottom:1px solid var(--line);padding:6px 0}
+ td{border:0;padding:1px 4px}
+ td:nth-child(1){grid-row:1/4}
+ td:nth-child(2){grid-column:2;font-weight:600}
+ td:nth-child(3){grid-column:2;grid-row:2}
+ td:nth-child(4){grid-column:3;grid-row:1;text-align:right}
+ td:nth-child(5){grid-column:2/4;grid-row:3;color:var(--mute)}
+ td:nth-child(6){grid-column:3;grid-row:2;text-align:right}
+ form{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+}
+</style>
+</head>
+<body>
+<main>
+<h1>Список продуктів</h1>
+<div id="status">Завантаження…</div>
+<div id="bar"><i></i></div>
+<div id="filters"></div>
+<table>
+<thead><tr><th>✓</th><th>Продукт</th><th>Кількість</th><th>Категорія</th><th>Примітка</th><th></th></tr></thead>
+<tbody id="rows"></tbody>
+</table>
+<form id="add">
+<input name="name" placeholder="Новий продукт" required maxlength="100">
+<input name="qty" placeholder="Кількість" maxlength="50">
+<select name="cat"></select>
+<input name="note" placeholder="Примітка" maxlength="200">
+<button>Додати</button>
+</form>
+</main>
+<script>
+// Адреса скрипта не зберігається в репозиторії: вона йде в посиланні після #
+const id = location.hash.slice(1);
+const API = /^[\w-]+$/.test(id) ? 'https://script.google.com/macros/s/' + id + '/exec' : null;
+const CATS = {"Крабовий салат":"#ffd0cc","Олів’є":"#cdebc5","Спільне та соус":"#ffeeb0","Сейворі плейт":"#ffdcb5","Фрукти":"#c2ebe6","Солодке":"#f6cdee","Напої":"#cfe0ff"};
+const $ = s => document.querySelector(s);
+let items = API ? [] : [{id:"1",done:false,name:"Мандарини",qty:"1 кг",cat:"Фрукти",note:""},{id:"2",done:true,name:"Тонік",qty:"2 л",cat:"Напої",note:"приклад"}];
+let filter = "Усі", pending = 0, version = 0;
+
+function el(tag, props = {}, ...kids){const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e}
+
+function render(){
+  const names = ["Усі","Не куплено",...Object.keys(CATS)];
+  $("#filters").replaceChildren(...names.map(n => el("button",{textContent:n,className:n===filter?"on":"",onclick:()=>{filter=n;render()}})));
+  const order = Object.keys(CATS);
+  const shown = items.filter(i => filter==="Усі" || (filter==="Не куплено" ? !i.done : i.cat===filter))
+    .sort((a,b) => order.indexOf(a.cat) - order.indexOf(b.cat));
+  $("#rows").replaceChildren(...shown.map(i => {
+    const box = el("input",{type:"checkbox",checked:i.done,ariaLabel:i.name,onchange:()=>send({action:"update",id:i.id,done:box.checked},()=>i.done=box.checked)});
+    const pill = el("span",{className:"pill",textContent:i.cat});
+    pill.style.background = CATS[i.cat] || "#ddd";
+    const edit = el("button",{className:"edit",textContent:"✎",title:"Редагувати",onclick:()=>editItem(i)});
+    const del = el("button",{className:"edit",textContent:"✕",title:"Видалити",onclick:()=>{
+      if(confirm('Видалити «' + i.name + '»?')) send({action:"delete",id:i.id},()=>items=items.filter(x=>x.id!==i.id));
+    }});
+    return el("tr",{className:i.done?"done":""},el("td",{},box),el("td",{textContent:i.name}),el("td",{textContent:i.qty}),el("td",{},pill),el("td",{textContent:i.note}),el("td",{},edit,del));
+  }));
+  const done = items.filter(i=>i.done).length;
+  $("#bar i").style.width = items.length ? 100*done/items.length + '%' : "0";
+  if(!pending) $("#status").textContent = API ? 'Куплено ' + done + ' з ' + items.length : "Демо-режим: зміни ніде не зберігаються";
+}
+
+function editItem(i){
+  const patch = {};
+  for(const [key,label] of [["name","Продукт"],["qty","Кількість"],["note","Примітка"]]){
+    const v = prompt(label, i[key]);
+    if(v===null) return;
+    patch[key] = v.trim();
+  }
+  if(!patch.name) return;
+  send({action:"update",id:i.id,...patch},()=>Object.assign(i,patch));
+}
+
+async function call(body){
+  const res = await fetch(API, body ? {method:"POST",body:JSON.stringify(body)} : undefined);
+  const data = await res.json();
+  if(!data.items) throw new Error(data.error || "помилка");
+  return data.items;
+}
+
+let queue = Promise.resolve();
+function send(body, local){
+  local(); version++;
+  if(!API) return render();
+  pending++; render(); $("#status").textContent = "Зберігаю…";
+  queue = queue.then(async()=>{
+    try{ const fresh = await call(body); pending--; if(!pending){items=fresh;render()} }
+    catch(e){ pending--; $("#status").textContent = "Не збереглося. Оновіть сторінку й спробуйте ще раз."; }
+  });
+}
+
+async function refresh(){
+  if(!API || pending || document.hidden) return;
+  const v = version;
+  try{ const fresh = await call(); if(v===version){items=fresh;render()} }
+  catch(e){ $("#status").textContent = "Немає зв’язку з таблицею"; }
+}
+
+$("#add select").replaceChildren(...Object.keys(CATS).map(c=>el("option",{textContent:c})));
+$("#add").onsubmit = e => {
+  e.preventDefault();
+  const f = Object.fromEntries(new FormData(e.target));
+  if(!f.name.trim()) return;
+  const item = {id:crypto.randomUUID(),done:false,...f};
+  send({action:"add",...item},()=>items.push(item));
+  e.target.reset();
+};
+if(API){ render(); $("#status").textContent="Завантаження…"; refresh(); setInterval(refresh,8000); document.addEventListener("visibilitychange",refresh) }
+else render();
+</script>
+</body>
+</html>
