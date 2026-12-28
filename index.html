@@ -68,21 +68,35 @@ const id = location.hash.slice(1);
 const API = /^[\w-]+$/.test(id) ? 'https://script.google.com/macros/s/' + id + '/exec' : null;
 const CATS = {"Крабовий салат":"#ffd0cc","Олів’є":"#cdebc5","Спільне та соус":"#ffeeb0","Сейворі плейт":"#ffdcb5","Фрукти":"#c2ebe6","Солодке":"#f6cdee","Напої":"#cfe0ff"};
 const $ = s => document.querySelector(s);
+const NEW = "__new", EXTRA_COLORS = ["#d9d2ff","#d5e8a8","#ffd6e0","#bfe6f5","#e8d9c5","#dde1e6"];
+const extra = [];
+let selectKey = "";
+function cats(){return [...new Set([...Object.keys(CATS), ...items.map(i => i.cat), ...extra])].filter(Boolean)}
+function color(c){return CATS[c] || EXTRA_COLORS[[...c].reduce((n,ch) => n + ch.codePointAt(0), 0) % EXTRA_COLORS.length]}
+function fillSelect(pick){
+  const list = cats(), select = $("#add select"), key = list.join("|");
+  if(key === selectKey && !pick) return;
+  const value = pick || select.value;
+  select.replaceChildren(...list.map(c => el("option",{textContent:c,value:c})), el("option",{textContent:"+ Нова категорія…",value:NEW}));
+  select.value = list.includes(value) ? value : list[0];
+  selectKey = key;
+}
 let items = API ? [] : [{id:"1",done:false,name:"Мандарини",qty:"1 кг",cat:"Фрукти",note:""},{id:"2",done:true,name:"Тонік",qty:"2 л",cat:"Напої",note:"приклад"}];
 let filter = "Усі", pending = 0, version = 0;
 
 function el(tag, props = {}, ...kids){const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e}
 
 function render(){
-  const names = ["Усі","Не куплено",...Object.keys(CATS)];
+  const names = ["Усі","Не куплено",...cats()];
+  fillSelect();
   $("#filters").replaceChildren(...names.map(n => el("button",{textContent:n,className:n===filter?"on":"",onclick:()=>{filter=n;render()}})));
-  const order = Object.keys(CATS);
+  const order = cats();
   const shown = items.filter(i => filter==="Усі" || (filter==="Не куплено" ? !i.done : i.cat===filter))
     .sort((a,b) => order.indexOf(a.cat) - order.indexOf(b.cat));
   $("#rows").replaceChildren(...shown.map(i => {
     const box = el("input",{type:"checkbox",checked:i.done,ariaLabel:i.name,onchange:()=>send({action:"update",id:i.id,done:box.checked},()=>i.done=box.checked)});
     const pill = el("span",{className:"pill",textContent:i.cat});
-    pill.style.background = CATS[i.cat] || "#ddd";
+    pill.style.background = color(i.cat);
     const edit = el("button",{className:"edit",textContent:"✎",title:"Редагувати",onclick:()=>editItem(i)});
     const del = el("button",{className:"edit",textContent:"✕",title:"Видалити",onclick:()=>{
       if(confirm('Видалити «' + i.name + '»?')) send({action:"delete",id:i.id},()=>items=items.filter(x=>x.id!==i.id));
@@ -130,7 +144,15 @@ async function refresh(){
   catch(e){ $("#status").textContent = "Немає зв’язку з таблицею"; }
 }
 
-$("#add select").replaceChildren(...Object.keys(CATS).map(c=>el("option",{textContent:c})));
+$("#add select").onchange = e => {
+  if(e.target.value !== NEW) return;
+  const name = (prompt("Назва нової категорії") || "").trim().slice(0,40);
+  const found = cats().find(c => c.toLowerCase() === name.toLowerCase());
+  if(name && name !== NEW && !found) extra.push(name);
+  selectKey = "";
+  fillSelect(found || name || cats()[0]);
+  render();
+};
 $("#add").onsubmit = e => {
   e.preventDefault();
   const f = Object.fromEntries(new FormData(e.target));
